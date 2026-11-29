@@ -196,7 +196,7 @@ class _MenuSuggestionPageState extends State<MenuSuggestionPage> {
           ),
           if (_isGenerating)
             Text(
-              '考えています。15秒ほどかかることがあります。',
+              '考えています。混み合っていると30秒ほどかかることがあります。',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: t.textColor.withValues(alpha: 0.72),

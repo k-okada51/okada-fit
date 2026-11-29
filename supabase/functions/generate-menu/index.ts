@@ -23,7 +23,15 @@ import {
   requireUserId,
   toErrorResponse,
 } from '../_shared/errors.ts';
-import { callGemini } from '../_shared/gemini.ts';
+import { callGemini, GeminiMessages } from '../_shared/gemini.ts';
+
+/// 利用者向けの文言。**写真は関係ない。** 取り返し方は「もう一度組む」である。
+const MENU_MESSAGES: GeminiMessages = {
+  failed: 'メニューを作れませんでした。もう一度お試しください。',
+  unreadable: 'メニューを作れませんでした。もう一度お試しください。',
+  timeout: '時間内にメニューを作れませんでした。もう一度お試しください。',
+  busy: '混み合っています。少し待ってからもう一度お試しください。',
+};
 import { buildMenuPrompt, MENU_SYSTEM_INSTRUCTION } from './prompt.ts';
 import {
   GENERATE_MENU_TIMEOUT_MS,
@@ -83,6 +91,7 @@ Deno.serve(async (req: Request) => {
       parts: [{ text: buildMenuPrompt(input.bodyPart, options) }],
       systemInstruction: MENU_SYSTEM_INSTRUCTION,
       responseSchema: MENU_RESPONSE_SCHEMA,
+      messages: MENU_MESSAGES,
       timeoutMs: GENERATE_MENU_TIMEOUT_MS,
       correlationId,
     });
@@ -112,7 +121,7 @@ async function resolveMenuOptions(
     throw new AppError(
       'ERR-AI-FAIL',
       500,
-      'メニューを作れませんでした。もう一度お試しください。',
+      MENU_MESSAGES.failed,
       false,
       'SUPABASE_URL / SUPABASE_ANON_KEY 未設定',
     );
@@ -186,7 +195,7 @@ function wrapDbError(error: unknown): AppError {
   return new AppError(
     'ERR-AI-FAIL',
     500,
-    'メニューを作れませんでした。もう一度お試しください。',
+    MENU_MESSAGES.failed,
     false,
     error,
   );

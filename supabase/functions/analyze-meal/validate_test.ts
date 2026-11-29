@@ -10,7 +10,15 @@
 import { assertEquals, assertThrows } from 'jsr:@std/assert@1';
 
 import { AppError, requireUserId } from '../_shared/errors.ts';
-import { mapGeminiHttpError } from '../_shared/gemini.ts';
+import { GeminiMessages, mapGeminiHttpError } from '../_shared/gemini.ts';
+
+/// 写像のテスト用。文言そのものは機能側の関心なので、区別が付く値を入れる。
+const M: GeminiMessages = {
+  failed: 'FAILED',
+  unreadable: 'UNREADABLE',
+  timeout: 'TIMEOUT',
+  busy: 'BUSY',
+};
 import { MAX_IMAGE_BYTES, MIN_IMAGE_BYTES } from './schema.ts';
 import {
   assertNutritionInRange,
@@ -252,45 +260,86 @@ Deno.test('丸め — 小数第1位（ADR-0022 の numeric(6,1) に合わせる�
 
 Deno.test('Gemini の失敗の写像 — 429 は error.status で2つに割れる', () => {
   // **ここを取り違えると、日次クォータ切れをバックオフで叩き続ける。**
-  const rate = mapGeminiHttpError(429, JSON.stringify({ error: { status: 'RATE_LIMIT_EXCEEDED' } }));
+  const rate = mapGeminiHttpError(429, JSON.stringify({ error: { status: 'RATE_LIMIT_EXCEEDED' } }), M);
   assertEquals(rate.errorCode, 'ERR-AI-RATE');
   assertEquals(rate.retryable, true);
 
-  const quota = mapGeminiHttpError(429, JSON.stringify({ error: { status: 'QUOTA_EXCEEDED' } }));
+  const quota = mapGeminiHttpError(429, JSON.stringify({ error: { status: 'QUOTA_EXCEEDED' } }), M);
   assertEquals(quota.errorCode, 'ERR-AI-QUOTA');
   assertEquals(quota.retryable, false);
 
   // `error.status` が読めない 429 は、安全側（再試行可）に倒す。
-  assertEquals(mapGeminiHttpError(429, 'not json').errorCode, 'ERR-AI-RATE');
+  assertEquals(mapGeminiHttpError(429, 'not json', M).errorCode, 'ERR-AI-RATE');
 });
 
 Deno.test('Gemini の失敗の写像 — 400 は課金無効だけを 402 に分ける', () => {
-  const credit = mapGeminiHttpError(400, JSON.stringify({ error: { status: 'FAILED_PRECONDITION' } }));
+  const credit = mapGeminiHttpError(400, JSON.stringify({ error: { status: 'FAILED_PRECONDITION' } }), M);
   assertEquals(credit.errorCode, 'ERR-AI-CREDIT');
   assertEquals(credit.status, 402);
 
   // 同じ 400 でも他は ERR-AI-FAIL。
   assertEquals(
-    mapGeminiHttpError(400, JSON.stringify({ error: { status: 'INVALID_REQUEST' } })).errorCode,
+    mapGeminiHttpError(400, JSON.stringify({ error: { status: 'INVALID_REQUEST' } }), M).errorCode,
     'ERR-AI-FAIL',
   );
 });
 
 Deno.test('Gemini の失敗の写像 — その他', () => {
-  assertEquals(mapGeminiHttpError(401, '{}').errorCode, 'ERR-AI-FAIL');
-  assertEquals(mapGeminiHttpError(403, '{}').errorCode, 'ERR-AI-FAIL');
-  assertEquals(mapGeminiHttpError(404, '{}').errorCode, 'ERR-AI-FAIL');
-  assertEquals(mapGeminiHttpError(500, '{}').errorCode, 'ERR-AI-FAIL');
-  assertEquals(mapGeminiHttpError(503, '{}').errorCode, 'ERR-AI-FAIL');
-  assertEquals(mapGeminiHttpError(504, '{}').errorCode, 'ERR-AI-TIMEOUT');
+  assertEquals(mapGeminiHttpError(401, '{}', M).errorCode, 'ERR-AI-FAIL');
+  assertEquals(mapGeminiHttpError(403, '{}', M).errorCode, 'ERR-AI-FAIL');
+  assertEquals(mapGeminiHttpError(404, '{}', M).errorCode, 'ERR-AI-FAIL');
+  assertEquals(mapGeminiHttpError(500, '{}', M).errorCode, 'ERR-AI-FAIL');
+  assertEquals(mapGeminiHttpError(503, '{}', M).errorCode, 'ERR-AI-FAIL');
+  assertEquals(mapGeminiHttpError(504, '{}', M).errorCode, 'ERR-AI-TIMEOUT');
   assertEquals(
-    mapGeminiHttpError(500, JSON.stringify({ error: { status: 'DEADLINE_EXCEEDED' } })).errorCode,
+    mapGeminiHttpError(500, JSON.stringify({ error: { status: 'DEADLINE_EXCEEDED' } }), M).errorCode,
     'ERR-AI-TIMEOUT',
   );
 });
 
+Deno.test('503 は待てば直るので再試行を促す（ADR-0011 の表から外している）', () => {
+  // Google 側の混雑。**生成が始まっていないのでトークンを消費していない。**
+  // 二重課金の心配が無いため、一律 false の方針から外した（2026-08-23 実機）。
+  const busy = mapGeminiHttpError(
+    503,
+    JSON.stringify({ error: { status: 'UNAVAILABLE', message: 'high demand' } }),
+    M,
+  );
+  assertEquals(busy.errorCode, 'ERR-AI-FAIL');
+  assertEquals(busy.retryable, true);
+  assertEquals(busy.userMessage, M.busy);
+
+  // 500 は中身が分からない。**こちらは再試行を促さない。**
+  const failed = mapGeminiHttpError(500, '{}', M);
+  assertEquals(failed.retryable, false);
+  assertEquals(failed.userMessage, M.failed);
+});
+
+Deno.test('文言は機能ごとに差し替わる（共通処理が固定値を持たない）', () => {
+  // 共通処理が「写真を撮り直してください」を持っていたため、メニュー提案の
+  // 失敗にも写真の話が出ていた（2026-08-23 実機で判明）。
+  // **共通なのは分類であって、文言ではない。**
+  const menu: GeminiMessages = {
+    failed: 'メニューを作れませんでした。',
+    unreadable: 'メニューを作れませんでした。',
+    timeout: '時間内にメニューを作れませんでした。',
+    busy: '混み合っています。',
+  };
+  assertEquals(mapGeminiHttpError(500, '{}', menu).userMessage, menu.failed);
+  assertEquals(mapGeminiHttpError(504, '{}', menu).userMessage, menu.timeout);
+  assertEquals(mapGeminiHttpError(503, '{}', menu).userMessage, menu.busy);
+  // 写真の話が混ざっていないこと。
+  for (const status of [500, 503, 504]) {
+    assertEquals(
+      mapGeminiHttpError(status, '{}', menu).userMessage.includes('写真'),
+      false,
+      `status=${status}`,
+    );
+  }
+});
+
 Deno.test('利用者向けメッセージに技術詳細を出さない（02_API設計.md §5.1）', () => {
-  const error = mapGeminiHttpError(500, 'Internal error at /srv/gemini/handler.go:42');
+  const error = mapGeminiHttpError(500, 'Internal error at /srv/gemini/handler.go:42', M);
   // 原因はログ用の detail にだけ入る。
   assertEquals(error.userMessage.includes('handler.go'), false);
   assertEquals(error.userMessage.includes('500'), false);

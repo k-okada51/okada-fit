@@ -17,13 +17,12 @@ export const MACHINE_MAX = 10;
 /// `reason` の文字数上限（§3.3 `[仮]`）。
 export const REASON_MAX_LENGTH = 80;
 
-/// 応答を待つ上限（§3.2 `[仮]`）。
+/// 応答を待つ上限。**既定 40 秒**（2026-08-23・岡田さん判断）。
 ///
-/// NFR-PERF-03（≤15秒）から DB 照会と整形の余白を差し引いた値。
-///
-/// ⚠️ `analyze-meal` は 18 秒で 2回に1回超えた。こちらは画像を送らないぶん
-/// 速いはずだが、**実測していない**。超えるようなら NFR ごと見直しになる。
-export const GENERATE_MENU_TIMEOUT_MS = 13_000;
+/// 設計は 13,000ms（NFR-PERF-03 の15秒枠から DB 照会と整形の余白を引いた値）
+/// としていたが、実機で 2回続けて超えた。理由と NFR との関係は
+/// `_shared/gemini.ts` の [GEMINI_TIMEOUT_MS] に書いた。**同じ値にしてある。**
+export const GENERATE_MENU_TIMEOUT_MS = 40_000;
 
 /// `generationConfig.response_schema` に載せる JSON Schema（§3.2.2）。
 export const MENU_RESPONSE_SCHEMA = {

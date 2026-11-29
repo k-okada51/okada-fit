@@ -9,6 +9,7 @@ import 'error_snack_bar.dart';
 import 'food_list_page.dart';
 import 'machine_list_page.dart';
 import 'theme/app_theme.dart';
+import 'toast.dart';
 import 'theme/design_tokens.dart';
 import 'theme/theme_controller.dart';
 import 'widgets/surface_card.dart';
@@ -139,11 +140,9 @@ class _ProfilePageState extends State<ProfilePage> {
         _profile = saved;
         _applyToForm(saved);
       });
-      // 先に出してから戻る。`ScaffoldMessenger` は `MaterialApp` が持つので、
-      // この画面が消えても通知は残る。
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('保存しました')));
+      // 先に出してから戻る。ルートの `Overlay` に挿すので、この画面が
+      // 消えても通知は残る。**`SnackBar` は使わない**（下部ナビに重なる）。
+      showToast(context, '保存しました');
 
       // **保存できたときだけホームへ戻る**（2026-08-23・岡田さん判断）。
       //

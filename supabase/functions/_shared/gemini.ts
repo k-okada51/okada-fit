@@ -10,22 +10,27 @@ import { AppError, logJson } from './errors.ts';
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-/// 応答を待つ上限。20秒の目標（NFR-PERF-04）に2秒の余裕を残す。
+/// 応答を待つ上限。**既定 40 秒**（2026-08-23・岡田さん判断）。
 ///
-/// ## 実測（2026-08-22・`gemini-3.7-flash`・画像33KB・thinkingLevel=medium）
+/// ## 実測（`gemini-3.7-flash`・thinkingLevel=medium）
 ///
-/// | 回 | 所要 |
+/// | 内容 | 所要 |
 /// |---|---|
-/// | 1回目 | **18秒を超えて中断**（`ERR-AI-TIMEOUT`） |
-/// | 2回目 | 5.9秒 |
+/// | 食事解析（画像33KB） | 5.9秒 |
+/// | メニュー提案（種目4件） | 7.0秒 |
+/// | 混雑時 | **13秒・18秒を超える**（実機で計3回） |
 ///
-/// ⚠️ **18秒で足りない回がある。** ばらつきが大きく、2回のうち1回が超えた。
-/// それでも 18 秒を維持するのは、NFR-PERF-04（≤20秒）が上限だからである。
-/// 伸ばすと NFR に反し、待たされた末に失敗する体験も変わらない。
+/// ## ⚠️ NFR-PERF-03（≤15秒）・NFR-PERF-04（≤20秒）を超える
 ///
-/// 頻発するようなら、上げるのは待ち時間ではなく `thinkingLevel` を下げる側で
-/// 調整する（ADR-0018 の残課題）。
-export const GEMINI_TIMEOUT_MS = 18_000;
+/// **要件に反することを承知で伸ばしている。**
+///
+/// タイムアウトは遅いときにしか効かない。普段は5〜7秒で返るので、伸ばしても
+/// 速い場合の体験は変わらない。変わるのは遅かったときで、**13秒で失敗するか、
+/// 25秒で成功するか**の違いになる。利用者は1人で、待つかどうかを自分で
+/// 判断できる。**失敗して押し直すより、待って結果が出るほうがよい。**
+///
+/// 要件側の見直しが要る（`70_見積・WBS.md` の申し送り・6件目）。
+export const GEMINI_TIMEOUT_MS = 40_000;
 
 /// 思考量。**値は確定**（ADR-0018）。`high` は使わない。
 ///
@@ -43,6 +48,25 @@ export const GEMINI_TIMEOUT_MS = 18_000;
 /// `:generateContent` では `thinkingConfig` の下に入る。
 export const THINKING_LEVEL = 'medium';
 
+/// 利用者向けの文言。**機能ごとに違う**ので呼び出し側が渡す。
+///
+/// 共通処理がここを固定値で持っていたため、メニュー提案の失敗に
+/// 「写真を撮り直してください」と出ていた（2026-08-23 実機で判明）。
+/// 共通なのは**分類**であって、**文言ではない**。
+export interface GeminiMessages {
+  /// 失敗全般（ERR-AI-FAIL）。
+  failed: string;
+
+  /// 応答が読めない（ERR-AI-SCHEMA）。
+  unreadable: string;
+
+  /// 時間内に終わらなかった（ERR-AI-TIMEOUT）。
+  timeout: string;
+
+  /// 一時的に混んでいる（503）。**待てば直ることを伝える。**
+  busy: string;
+}
+
 export interface GeminiPart {
   text?: string;
   // deno-lint-ignore camelcase
@@ -54,6 +78,8 @@ export interface GeminiCallInput {
   /// `generationConfig.response_schema` に載せる JSON Schema。
   responseSchema: unknown;
   correlationId: string;
+  /// 利用者向けの文言。機能ごとに違う。
+  messages: GeminiMessages;
   /// 役割・制約の指示。省略すると付けない（FEAT-08 は使わない）。
   systemInstruction?: string;
   /// 応答を待つ上限。省略すると [GEMINI_TIMEOUT_MS]。
@@ -85,7 +111,7 @@ export async function callGemini(input: GeminiCallInput): Promise<GeminiCallResu
     throw new AppError(
       'ERR-AI-FAIL',
       500,
-      '解析に失敗しました。写真を撮り直してください。',
+      input.messages.failed,
       false,
       `GEMINI_API_KEY/GEMINI_MODEL 未設定（key=${!!apiKey} model=${!!model}）`,
     );
@@ -122,7 +148,7 @@ export async function callGemini(input: GeminiCallInput): Promise<GeminiCallResu
     throw new AppError(
       'ERR-AI-TIMEOUT',
       504,
-      '時間内に解析できませんでした。もう一度お試しください。',
+      input.messages.timeout,
       false,
       error,
     );
@@ -131,20 +157,22 @@ export async function callGemini(input: GeminiCallInput): Promise<GeminiCallResu
   const elapsedMs = Math.round(performance.now() - startedAt);
   const bodyText = await response.text();
 
-  if (!response.ok) throw mapGeminiHttpError(response.status, bodyText);
+  if (!response.ok) {
+    throw mapGeminiHttpError(response.status, bodyText, input.messages);
+  }
 
   let envelope: GeminiEnvelope;
   try {
     envelope = JSON.parse(bodyText) as GeminiEnvelope;
   } catch (error) {
-    throw new AppError('ERR-AI-SCHEMA', 502, kUnreadable, false, error);
+    throw new AppError('ERR-AI-SCHEMA', 502, input.messages.unreadable, false, error);
   }
 
   const text = envelope.candidates?.[0]?.content?.parts?.[0]?.text;
   if (typeof text !== 'string') {
     // 構造化出力が空で返る事例がある（FEAT-08 §10 #18）。
     // 呼び出し自体は 200 なので ERR-AI-SCHEMA（502）で扱う。
-    throw new AppError('ERR-AI-SCHEMA', 502, kUnreadable, false, {
+    throw new AppError('ERR-AI-SCHEMA', 502, input.messages.unreadable, false, {
       reason: 'parts[0].text が無い',
       finishReason: envelope.candidates?.[0]?.finishReason,
       promptFeedback: envelope.promptFeedback,
@@ -155,7 +183,7 @@ export async function callGemini(input: GeminiCallInput): Promise<GeminiCallResu
   try {
     data = JSON.parse(text);
   } catch (error) {
-    throw new AppError('ERR-AI-SCHEMA', 502, kUnreadable, false, error);
+    throw new AppError('ERR-AI-SCHEMA', 502, input.messages.unreadable, false, error);
   }
 
   logJson({
@@ -177,8 +205,6 @@ export async function callGemini(input: GeminiCallInput): Promise<GeminiCallResu
   };
 }
 
-const kUnreadable = 'うまく読み取れませんでした。写真を撮り直してください。';
-
 interface GeminiEnvelope {
   candidates?: Array<{
     content?: { parts?: Array<{ text?: string }> };
@@ -194,7 +220,11 @@ interface GeminiEnvelope {
 /// `error.status` を見ずに畳むと、日次クォータ切れをバックオフで叩き続ける。
 ///
 /// 純関数にしてあるのでテストから直接呼べる。
-export function mapGeminiHttpError(status: number, bodyText: string): AppError {
+export function mapGeminiHttpError(
+  status: number,
+  bodyText: string,
+  messages: GeminiMessages,
+): AppError {
   const errorStatus = readErrorStatus(bodyText);
 
   // 400 は2種類。課金無効だけを 402 に分ける（ADR-0011）。
@@ -229,13 +259,19 @@ export function mapGeminiHttpError(status: number, bodyText: string): AppError {
   }
 
   if (status === 504 || errorStatus === 'deadline_exceeded') {
-    return new AppError(
-      'ERR-AI-TIMEOUT',
-      504,
-      '時間内に解析できませんでした。もう一度お試しください。',
-      false,
-      bodyText,
-    );
+    return new AppError('ERR-AI-TIMEOUT', 504, messages.timeout, false, bodyText);
+  }
+
+  // **503 は待てば直る。** Google 側の混雑で、生成が始まっていないため
+  // トークンも消費されていない。二重課金の心配が無いので再試行を促す。
+  //
+  //   "This model is currently experiencing high demand. ... try again later."
+  //
+  // ⚠️ ADR-0011 の写像表は 503 を `retryable: false` としている。**そこから
+  // 外している。** 表は「再送が二重課金になる」を理由に一律 false にしていたが、
+  // 503 は課金が発生していない。2026-08-23 に実機で遭遇して判断した。
+  if (status === 503 || errorStatus === 'unavailable') {
+    return new AppError('ERR-AI-FAIL', 500, messages.busy, true, bodyText);
   }
 
   // 401/403（キー無効・権限なし）・404（モデル不明）・500/503（API障害）・
@@ -243,7 +279,7 @@ export function mapGeminiHttpError(status: number, bodyText: string): AppError {
   return new AppError(
     'ERR-AI-FAIL',
     500,
-    '解析に失敗しました。写真を撮り直してください。',
+    messages.failed,
     false,
     `http=${status} status=${errorStatus ?? '-'} body=${bodyText}`,
   );

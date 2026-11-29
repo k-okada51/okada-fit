@@ -74,26 +74,34 @@ class _AppShellState extends State<AppShell> {
       body: Center(
         child: ConstrainedBox(
           // 430px を超えたら中央に寄せ、左右に罫線を引く（ADR-0024 §2）。
-          constraints: const BoxConstraints(
-            maxWidth: Dimens.maxContentWidth,
-          ),
+          constraints: const BoxConstraints(maxWidth: Dimens.maxContentWidth),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              border: Border.symmetric(
-                vertical: BorderSide(color: t.hairline),
-              ),
+              border: Border.symmetric(vertical: BorderSide(color: t.hairline)),
             ),
             child: Column(
               children: [
                 Expanded(
-                  child: IndexedStack(
-                    index: _index,
-                    children: [
-                      for (var i = 0; i < 4; i++)
-                        _visited.contains(i)
-                            ? _buildTab(i)
-                            : const SizedBox.shrink(),
-                    ],
+                  // **上端のセーフエリアを空ける。**
+                  //
+                  // 入れ忘れると、各タブの56pxヘッダがステータスバーと
+                  // Dynamic Island の下へ潜る。SCR-00 の歯車は右端にあるので
+                  // ちょうど island に重なり、**押せなくなる**
+                  // （2026-08-23 実機で判明）。
+                  //
+                  // 下端はここで空けない。[_buildBottomBar] が自分の `SafeArea`
+                  // で処理する。二重に空けるとナビの下に隙間ができる。
+                  child: SafeArea(
+                    bottom: false,
+                    child: IndexedStack(
+                      index: _index,
+                      children: [
+                        for (var i = 0; i < 4; i++)
+                          _visited.contains(i)
+                              ? _buildTab(i)
+                              : const SizedBox.shrink(),
+                      ],
+                    ),
                   ),
                 ),
                 _buildBottomBar(t),
@@ -286,9 +294,7 @@ class NavIconPainter extends CustomPainter {
           ..lineTo(20.5, 19.5)
           ..lineTo(3.5, 19.5)
           ..close()
-          ..addOval(
-            Rect.fromCircle(center: const Offset(12, 14), radius: 3.1),
-          );
+          ..addOval(Rect.fromCircle(center: const Offset(12, 14), radius: 3.1));
       // ダンベル。5本の直線。
       case NavIcon.training:
         path

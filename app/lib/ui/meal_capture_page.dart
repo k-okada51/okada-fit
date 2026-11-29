@@ -12,6 +12,7 @@ import '../domain/meal_nutrition.dart';
 import '../domain/protein_remaining.dart';
 import 'error_snack_bar.dart';
 import 'theme/app_theme.dart';
+import 'toast.dart';
 import 'theme/design_tokens.dart';
 import 'widgets/surface_card.dart';
 
@@ -104,7 +105,9 @@ class _MealCapturePageState extends State<MealCapturePage> {
       if (!mounted) return;
       setState(() {
         _today = results[0] as List<MealLogEntry>;
-        _remaining = computeProteinRemaining(results[1] as ProteinRemainingSource);
+        _remaining = computeProteinRemaining(
+          results[1] as ProteinRemainingSource,
+        );
       });
     } catch (error) {
       if (!mounted) return;
@@ -141,7 +144,10 @@ class _MealCapturePageState extends State<MealCapturePage> {
         _analyzeError = null;
         // 送る前にここで弾く。通信も課金も起きない（§3.4）。
         _inputError = mimeType == null
-            ? const ImageInputError('ERR-MEAL-002', 'JPEG・PNG・WebP の写真を選んでください。')
+            ? const ImageInputError(
+                'ERR-MEAL-002',
+                'JPEG・PNG・WebP の写真を選んでください。',
+              )
             : validateImageInput(bytes, mimeType);
       });
     } catch (error) {
@@ -196,9 +202,7 @@ class _MealCapturePageState extends State<MealCapturePage> {
     try {
       await _logs.insert(result, eatenAt: _nowValue);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('記録しました')));
+      showToast(context, '記録しました');
       _reset();
       await _loadToday();
     } catch (error) {
@@ -223,8 +227,10 @@ class _MealCapturePageState extends State<MealCapturePage> {
               _buildRemaining(t),
               if (_bytes == null) _buildEmpty(t) else _buildPreview(t),
               const SizedBox(height: 18),
-              if (_inputError != null) _buildMessageCard(t, _inputError!.message, t.warn),
-              if (_analyzeError != null) _buildMessageCard(t, _analyzeError!, t.warn),
+              if (_inputError != null)
+                _buildMessageCard(t, _inputError!.message, t.warn),
+              if (_analyzeError != null)
+                _buildMessageCard(t, _analyzeError!, t.warn),
               if (_result != null) ...[
                 _buildResult(t, _result!),
                 const SizedBox(height: 18),
@@ -251,7 +257,10 @@ class _MealCapturePageState extends State<MealCapturePage> {
       ProteinRemainingOk(:final remainingG, :final targetG, :final intakeG) =>
         remainingG <= 0
             ? ('目標達成', '${intakeG.round()}g / ${targetG.round()}g')
-            : ('あと ${remainingG.round()}g', '${intakeG.round()}g / ${targetG.round()}g'),
+            : (
+                'あと ${remainingG.round()}g',
+                '${intakeG.round()}g / ${targetG.round()}g',
+              ),
     };
 
     final suggestions = remaining is ProteinRemainingOk
@@ -274,9 +283,10 @@ class _MealCapturePageState extends State<MealCapturePage> {
                 Expanded(
                   child: Text(
                     title,
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)
-                        .merge(kTabularFigures)
-                        .copyWith(color: t.accent),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ).merge(kTabularFigures).copyWith(color: t.accent),
                   ),
                 ),
                 Text(
@@ -301,7 +311,10 @@ class _MealCapturePageState extends State<MealCapturePage> {
                 children: [
                   for (final food in suggestions)
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
                       decoration: BoxDecoration(
                         color: t.ctaSoft,
                         borderRadius: BorderRadius.circular(Dimens.radiusChip),
@@ -380,7 +393,7 @@ class _MealCapturePageState extends State<MealCapturePage> {
               children: [
                 const Center(child: CircularProgressIndicator()),
                 Text(
-                  '解析しています。20秒ほどかかることがあります。',
+                  '解析しています。混み合っていると30秒ほどかかることがあります。',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: t.textColor.withValues(alpha: 0.72),
@@ -422,7 +435,10 @@ class _MealCapturePageState extends State<MealCapturePage> {
               children: [
                 for (final name in n.dishNames)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: t.ctaSoft,
                       borderRadius: BorderRadius.circular(Dimens.radiusChip),
@@ -430,13 +446,22 @@ class _MealCapturePageState extends State<MealCapturePage> {
                     ),
                     child: Text(
                       name,
-                      style: TextStyle(color: t.accent, fontSize: 11, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        color: t.accent,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
               ],
             ),
           // **表示するだけ。入力欄にしない**（ADR-0015）。値は修正できない。
-          _NutritionRow(label: 'タンパク質', value: n.proteinG, unit: 'g', emphasized: true),
+          _NutritionRow(
+            label: 'タンパク質',
+            value: n.proteinG,
+            unit: 'g',
+            emphasized: true,
+          ),
           _NutritionRow(label: 'カロリー', value: n.caloriesKcal, unit: 'kcal'),
           _NutritionRow(label: '糖質', value: n.sugarG, unit: 'g'),
           _NutritionRow(
@@ -449,7 +474,11 @@ class _MealCapturePageState extends State<MealCapturePage> {
           if (isAtwaterInconsistent(n))
             _buildMessageCard(t, '数値の整合が取れていない可能性があります。ご確認ください。', t.warn),
           const SizedBox(height: 2),
-          _Cta(label: '記録する', onPressed: _isSaving ? null : _save, busy: _isSaving),
+          _Cta(
+            label: '記録する',
+            onPressed: _isSaving ? null : _save,
+            busy: _isSaving,
+          ),
         ],
       ),
     );
@@ -482,11 +511,19 @@ class _MealCapturePageState extends State<MealCapturePage> {
           ),
         ),
         if (_isLoadingLogs)
-          const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()))
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(12),
+              child: CircularProgressIndicator(),
+            ),
+          )
         else if (_today.isEmpty)
           Text(
             'まだ記録がありません。',
-            style: TextStyle(color: t.textColor.withValues(alpha: 0.5), fontSize: 12),
+            style: TextStyle(
+              color: t.textColor.withValues(alpha: 0.5),
+              fontSize: 12,
+            ),
           )
         else
           for (final entry in _today)
@@ -494,21 +531,31 @@ class _MealCapturePageState extends State<MealCapturePage> {
               padding: const EdgeInsets.only(bottom: 8),
               child: SurfaceCard(
                 radius: Dimens.radiusCta,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
                 child: Row(
                   children: [
                     Text(
                       entry.eatenTime ?? '--:--',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)
-                          .merge(kTabularFigures)
-                          .copyWith(color: t.textColor.withValues(alpha: 0.6)),
+                      style:
+                          const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              )
+                              .merge(kTabularFigures)
+                              .copyWith(
+                                color: t.textColor.withValues(alpha: 0.6),
+                              ),
                     ),
                     const Spacer(),
                     Text(
                       'P ${entry.proteinG.round()}g',
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)
-                          .merge(kTabularFigures)
-                          .copyWith(color: t.accent),
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ).merge(kTabularFigures).copyWith(color: t.accent),
                     ),
                     const SizedBox(width: 12),
                     Text(
@@ -571,13 +618,16 @@ class _NutritionRow extends StatelessWidget {
             ),
             Text(
               _format(value),
-              style: TextStyle(
-                fontSize: emphasized ? 24 : 15,
-                fontWeight: emphasized ? FontWeight.w800 : FontWeight.w600,
-                height: 1,
-              ).merge(kTabularFigures).copyWith(
-                color: emphasized ? t.accent : t.textColor,
-              ),
+              style:
+                  TextStyle(
+                        fontSize: emphasized ? 24 : 15,
+                        fontWeight: emphasized
+                            ? FontWeight.w800
+                            : FontWeight.w600,
+                        height: 1,
+                      )
+                      .merge(kTabularFigures)
+                      .copyWith(color: emphasized ? t.accent : t.textColor),
             ),
             const SizedBox(width: 2),
             Text(
@@ -639,12 +689,17 @@ class _Cta extends StatelessWidget {
             child: busy
                 ? SizedBox.square(
                     dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: t.textColor),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: t.textColor,
+                    ),
                   )
                 : Text(
                     label,
                     style: TextStyle(
-                      color: enabled ? t.ctaFg : t.textColor.withValues(alpha: 0.4),
+                      color: enabled
+                          ? t.ctaFg
+                          : t.textColor.withValues(alpha: 0.4),
                       fontSize: 17,
                       fontWeight: FontWeight.w800,
                     ),

@@ -24,7 +24,15 @@ import {
   requireUserId,
   toErrorResponse,
 } from '../_shared/errors.ts';
-import { callGemini } from '../_shared/gemini.ts';
+import { callGemini, GeminiMessages } from '../_shared/gemini.ts';
+
+/// 利用者向けの文言。**写真を撮り直す**のがこの機能の取り返し方である。
+const MEAL_MESSAGES: GeminiMessages = {
+  failed: '解析に失敗しました。写真を撮り直してください。',
+  unreadable: 'うまく読み取れませんでした。写真を撮り直してください。',
+  timeout: '時間内に解析できませんでした。もう一度お試しください。',
+  busy: '混み合っています。少し待ってからもう一度お試しください。',
+};
 import { MEAL_ANALYZE_PROMPT } from './prompt.ts';
 import { MEAL_NUTRITION_RESPONSE_SCHEMA } from './schema.ts';
 import {
@@ -93,6 +101,7 @@ Deno.serve(async (req: Request) => {
         { inline_data: { mime_type: input.mimeType, data: input.imageBase64 } },
       ],
       responseSchema: MEAL_NUTRITION_RESPONSE_SCHEMA,
+      messages: MEAL_MESSAGES,
       correlationId,
     });
 
